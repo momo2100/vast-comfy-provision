@@ -27,7 +27,7 @@ ComfyUI's built-in templates.
 2. Add an environment variable:
 
    ```
-   PROVISIONING_SCRIPT=https://raw.githubusercontent.com/<user>/vast-comfy-provision/main/provision.sh
+   PROVISIONING_SCRIPT=https://raw.githubusercontent.com/momo2100/vast-comfy-provision/main/provision.sh
    ```
 
 3. Optional variables: `INSTALL_LTX=1`
