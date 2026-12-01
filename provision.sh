@@ -6,8 +6,16 @@
 # (โฮสต์ใน repo public เท่านั้น และห้ามใส่ secret ในไฟล์นี้)
 #
 # ตัวเลือก (ตั้งเป็น env var ใน template หรือ Account Settings):
+#   INSTALL_WAN5B=1      ติดตั้ง Wan 2.2 TI2V 5B (ภาพ/ข้อความ -> วิดีโอ)      [ค่าเริ่มต้น: 1]
+#   INSTALL_S2V=1        ติดตั้ง Wan 2.2 S2V 14B GGUF (ภาพ + เสียง -> วิดีโอ lip-sync) [ค่าเริ่มต้น: 0]
+#   S2V_QUANT=Q5_K_M     ระดับ quantization ของ S2V GGUF                      [ค่าเริ่มต้น: Q5_K_M]
+#                        เลือกได้: Q2_K Q3_K_S Q3_K_M Q4_0 Q4_K_S Q4_1 Q4_K_M Q5_0 Q5_K_S
+#                        Q5_K_M Q5_1 Q6_K Q8_0 (ไฟล์ ~9.5-19.6 GB; Q8_0 อาจตึงบน 24GB)
 #   INSTALL_LTX=1        ติดตั้ง LTX-Video 2B distilled (ร่างงานเร็ว)   [ค่าเริ่มต้น: 0]
 #   HF_TOKEN=<token>     ใช้เมื่อโหลดโมเดล gated เท่านั้น (ตั้งใน Account Settings ไม่ใช่ในไฟล์นี้)
+#
+# หมายเหตุ S2V: โมเดลทำงานที่ 16 fps (77 เฟรมต่อช่วง ~4.8 วินาที) และต้องมีไฟล์เสียงเป็นอินพุต
+#   ใช้โหลดเดอร์ GGUF จาก ComfyUI-GGUF (โมเดลอยู่ใน models/unet/) และ VAE คือ wan_2.1_vae
 #
 # สคริปต์รันซ้ำได้ (ข้ามไฟล์ที่ดาวน์โหลดครบแล้ว) และ log อยู่ที่ $WORKSPACE/provision.log
 
@@ -18,6 +26,9 @@ COMFY="${WORKSPACE}/ComfyUI"
 MODELS="${COMFY}/models"
 NODES="${COMFY}/custom_nodes"
 INSTALL_LTX="${INSTALL_LTX:-0}"
+INSTALL_WAN5B="${INSTALL_WAN5B:-1}"
+INSTALL_S2V="${INSTALL_S2V:-0}"
+S2V_QUANT="${S2V_QUANT:-Q5_K_M}"
 
 exec > >(tee -a "${WORKSPACE}/provision.log") 2>&1
 echo "=== provision start: $(date -Is) ==="
@@ -32,12 +43,30 @@ fi
 WAN_REPO="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files"
 WAN21_REPO="https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files"
 
-MODEL_LIST=(
-    # Wan 2.2 TI2V 5B (text-to-video และ image-to-video ในโมเดลเดียว)
-    "diffusion_models|${WAN_REPO}/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
-    "vae|${WAN_REPO}/vae/wan2.2_vae.safetensors"
-    "text_encoders|${WAN21_REPO}/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
-)
+MODEL_LIST=()
+
+if [ "${INSTALL_WAN5B}" = "1" ]; then
+    MODEL_LIST+=(
+        # Wan 2.2 TI2V 5B (text-to-video และ image-to-video ในโมเดลเดียว)
+        "diffusion_models|${WAN_REPO}/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+        "vae|${WAN_REPO}/vae/wan2.2_vae.safetensors"
+        "text_encoders|${WAN21_REPO}/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+    )
+fi
+
+if [ "${INSTALL_S2V}" = "1" ]; then
+    case "${S2V_QUANT}" in
+        Q2_K|Q3_K_S|Q3_K_M|Q4_0|Q4_K_S|Q4_1|Q4_K_M|Q5_0|Q5_K_S|Q5_K_M|Q5_1|Q6_K|Q8_0) ;;
+        *) echo "ERROR: S2V_QUANT='${S2V_QUANT}' ไม่ถูกต้อง (ดูรายการในหัวไฟล์)" >&2; exit 1 ;;
+    esac
+    MODEL_LIST+=(
+        # Wan 2.2 S2V 14B (ภาพ + เสียง -> วิดีโอ) แบบ GGUF จาก QuantStack
+        "unet|https://huggingface.co/QuantStack/Wan2.2-S2V-14B-GGUF/resolve/main/Wan2.2-S2V-14B-${S2V_QUANT}.gguf"
+        "vae|${WAN_REPO}/vae/wan_2.1_vae.safetensors"
+        "audio_encoders|${WAN_REPO}/audio_encoders/wav2vec2_large_english_fp16.safetensors"
+        "text_encoders|${WAN21_REPO}/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+    )
+fi
 
 if [ "${INSTALL_LTX}" = "1" ]; then
     MODEL_LIST+=(
@@ -49,7 +78,7 @@ fi
 # ---------- custom nodes ----------
 NODE_LIST=(
     "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"  # บันทึก/พรีวิววิดีโอ
-    "https://github.com/city96/ComfyUI-GGUF"                    # โหลดโมเดล GGUF (ใช้กับ 14B ภายหลัง)
+    "https://github.com/city96/ComfyUI-GGUF"                    # โหลดโมเดล GGUF (ใช้กับ Wan 2.2 S2V 14B)
 )
 
 # ---------- ฟังก์ชัน ----------
